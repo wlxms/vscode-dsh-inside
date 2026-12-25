@@ -1,0 +1,9 @@
+# Overlay patch for DeepSeek Harness (0.3.x) mounting turn changes and merged VSCode bridge (Host + Client).
+# Usage: dsh web --patch <path-to-this-file>
+- insert:
+    - id: dsh-turn-changes
+      name: '@vscode-dsh-inside/dsh-turn-changes'
+    - id: dsh-vscode-bridge
+      name: '@vscode-dsh-inside/dsh-vscode-bridge'
+      config:
+        dshVersion: '0.3.0-rc.4'

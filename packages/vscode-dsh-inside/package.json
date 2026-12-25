@@ -1,0 +1,191 @@
+{
+  "name": "vscode-dsh-inside",
+  "displayName": "DSH Inside",
+  "description": "Use the live DeepSeek Harness runtime inside VSCode sidebar with full plugin custom rendering, change tracking, and drag-and-drop prompt chips.",
+  "version": "0.1.0",
+  "publisher": "local-dsh",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./dist/extension.cjs",
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "dshVscodeInside",
+          "title": "DSH Agent",
+          "icon": "media/dsh-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "dshVscodeInside": [
+        {
+          "type": "webview",
+          "id": "dshVscodeInside.sidebar",
+          "name": "DSH Agent"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "dshVscodeInside.openFullWeb",
+        "title": "DSH Inside: Open Full DSH Web",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "dshVscodeInside.reconnect",
+        "title": "DSH Inside: Reconnect Bridge",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "dshVscodeInside.sendSelection",
+        "title": "DSH Inside: Send Selection to DSH"
+      },
+      {
+        "command": "dshVscodeInside.sendFile",
+        "title": "DSH Inside: Add File Chip to DSH"
+      },
+      {
+        "command": "dshVscodeInside.sendDependency",
+        "title": "DSH Inside: Add Dependency Chip to DSH"
+      },
+      {
+        "command": "dshVscodeInside.addDependency",
+        "title": "DSH Inside: Attach Dependency Chip...",
+        "icon": "$(package)"
+      },
+      {
+        "command": "dshVscodeInside.sendDiagnostics",
+        "title": "DSH Inside: Send File Diagnostics to DSH"
+      },
+      {
+        "command": "dshVscodeInside.openDiff",
+        "title": "DSH Inside: Open Change Diff"
+      },
+      {
+        "command": "dshVscodeInside.acceptChange",
+        "title": "DSH Inside: Accept File Change",
+        "icon": "$(check)"
+      },
+      {
+        "command": "dshVscodeInside.revertChange",
+        "title": "DSH Inside: Reject File Change",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "dshVscodeInside.acceptAllChanges",
+        "title": "DSH Inside: Accept All Changes",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "dshVscodeInside.rejectAllChanges",
+        "title": "DSH Inside: Reject All Changes",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "dshVscodeInside.acceptActiveFile",
+        "title": "Accept DSH Change",
+        "icon": "$(check)"
+      },
+      {
+        "command": "dshVscodeInside.rejectActiveFile",
+        "title": "Reject DSH Change",
+        "icon": "$(close)"
+      },
+      {
+        "command": "dshVscodeInside.reviewChangesQuickPick",
+        "title": "DSH Inside: Review Pending Changes"
+      },
+      {
+        "command": "dshVscodeInside.startDsh",
+        "title": "DSH Inside: Start Local DSH"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "dshVscodeInside.sendSelection",
+          "when": "editorHasSelection",
+          "group": "navigation@99"
+        },
+        {
+          "command": "dshVscodeInside.sendDiagnostics",
+          "when": "editorTextFocus",
+          "group": "navigation@100"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "dshVscodeInside.sendFile",
+          "group": "navigation@99"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "dshVscodeInside.addDependency",
+          "when": "view == dshVscodeInside.sidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dshVscodeInside.reconnect",
+          "when": "view == dshVscodeInside.sidebar",
+          "group": "navigation@2"
+        },
+        {
+          "command": "dshVscodeInside.openFullWeb",
+          "when": "view == dshVscodeInside.sidebar",
+          "group": "navigation@3"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "dshVscodeInside.acceptActiveFile",
+          "when": "dshVscodeInside.activeFilePending || resourceScheme == dsh-vscode-diff",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dshVscodeInside.rejectActiveFile",
+          "when": "dshVscodeInside.activeFilePending || resourceScheme == dsh-vscode-diff",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "DSH Inside",
+      "properties": {
+        "dshVscodeInside.baseUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Optional explicit base URL of a local DeepSeek Harness web server hosting dsh-vscode-bridge. When empty, auto-discovers a running DSH Desktop/Web instance or launches one silently."
+        },
+        "dshVscodeInside.bridgeToken": {
+          "type": "string",
+          "default": "",
+          "description": "Token expected by dsh-vscode-bridge. When empty, reads from DSH_VSCODE_BRIDGE_TOKEN or the bridge token file."
+        },
+        "dshVscodeInside.bridgeTokenFile": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to the token file written by dsh-vscode-bridge."
+        },
+        "dshVscodeInside.startCommand": {
+          "type": "string",
+          "default": "",
+          "description": "Optional shell command used by DSH Inside: Start Local DSH when no running DSH is detected."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "@vscode-dsh-inside/protocol": "workspace:*"
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=dist/extension.cjs --sourcemap",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "author": "vscode-dsh-inside",
+  "language": "typescript",
+  "enforcementNote": "dsh-phicoding's built-in AST checker targets C#; this TypeScript workspace enforces equivalent META/PROFILE rules via .dependency-cruiser.cjs, eslint.config.mjs, and scripts/check-phicoding-ts.mjs.",
+  "trunk": [
+    "packages/vscode-dsh-protocol/src/",
+    "packages/dsh-vscode-bridge/src/",
+    "packages/vscode-dsh-inside/src/"
+  ],
+  "profile": {
+    "mode": "error",
+    "enable": {
+      "noElse": true,
+      "noSwitch": true,
+      "blankLines": true,
+      "comments": true,
+      "directoryModel": true
+    }
+  }
+}

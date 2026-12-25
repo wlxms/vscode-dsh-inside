@@ -1,0 +1,8 @@
+node_modules/
+dist/
+lib/
+.dsh-runtime/
+.cache/
+*.vsix
+*.tsbuildinfo
+.DS_Store

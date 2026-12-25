@@ -1,0 +1,79 @@
+{
+  "anchors": [
+    {
+      "id": "A1",
+      "statement": "No cyclic imports, no parent-to-child module imports, and no module imports its composition root.",
+      "guard": ".dependency-cruiser.cjs"
+    },
+    {
+      "id": "A2",
+      "statement": "Every */interfaces/* file declares only interfaces and references no concrete class inside the same module.",
+      "guard": "scripts/check-phicoding-ts.mjs && .dependency-cruiser.cjs"
+    },
+    {
+      "id": "A3",
+      "statement": "Every factory/registry rejects duplicate keys by throwing instead of silently overwriting.",
+      "guard": "packages/vscode-dsh-inside/tests/context-factory.spec.ts"
+    },
+    {
+      "id": "A4",
+      "statement": "Adding one IDependencyReader or IChipCodec works through one implementation plus one registry entry without modifying trunk codecs or readers.",
+      "guard": "packages/vscode-dsh-inside/tests/context-extensibility.spec.ts"
+    },
+    {
+      "id": "A5",
+      "statement": "dsh-vscode-bridge rejects missing/invalid bridge tokens with 401 and non-loopback Host headers with 403.",
+      "guard": "packages/dsh-vscode-bridge/tests/bridge-auth.spec.ts"
+    },
+    {
+      "id": "A6",
+      "statement": "ITurnChangeLedger in dsh-turn-changes keeps one source of truth, deduplicates repeated events, captures shell baseline changes, and reverts files cleanly to their turn baseline.",
+      "guard": "packages/dsh-turn-changes/tests/change-ledger.spec.ts"
+    },
+    {
+      "id": "A7",
+      "statement": "IBundleStore caches bundles keyed by rev, hits cache without refetching, invalidates on rev change, and serves via canonical asWebviewUri with nonce-locked script-src (unsafe-eval enabled strictly because dsh-web-frontend 0.3.0-rc.4 calls new Function for Cordis expressions).",
+      "guard": "packages/vscode-dsh-inside/tests/bundle-store.spec.ts && packages/vscode-dsh-inside/tests/webview-html.spec.ts"
+    },
+    {
+      "id": "A8",
+      "statement": "Canonical DSH mentions (@path, @\"spaced path\", @dir/, @[label](dsh-session:...)) round-trip losslessly.",
+      "guard": "packages/vscode-dsh-inside/tests/chip-codecs.spec.ts"
+    },
+    {
+      "id": "A9",
+      "statement": "No else, no switch, and blank-line grouping in blocks exceeding 20 lines across all source files.",
+      "guard": "eslint.config.mjs && scripts/check-phicoding-ts.mjs"
+    },
+    {
+      "id": "A10",
+      "statement": "Per-turn change history in dsh-turn-changes is git-free, deduplicates unchanged blobs by SHA-256, works inside git subdirectories and nested git repos/submodules without touching any .git metadata, and supports per-turn diff and rollback.",
+      "guard": "packages/dsh-turn-changes/tests/turn-history.spec.ts"
+    },
+    {
+      "id": "A11",
+      "statement": "Review actions (Accept/Reject single file, Accept/Reject turn, Accept All/Reject All) keep flat entries and turn records synchronized off one ITurnChangeLedger, expose loopback-guarded /dsh-turn-changes/* routes, and preserve already-accepted files during Reject All.",
+      "guard": "packages/dsh-turn-changes/tests/review-flow.spec.ts && packages/dsh-turn-changes/tests/turn-changes-routes.spec.ts && packages/vscode-dsh-inside/tests/bridge-turn-changes-client.spec.ts"
+    },
+    {
+      "id": "A12",
+      "statement": "dsh-delivery-tree is the unified IDE-independent rendering layer (zero dependency on dsh-vscode-bridge): it provides the built-in turnChangesUi service with default DSH right-sidebar diff opener, the read-only turn delivery tree, the unified session review tree, and Copilot-style bubble-edit rollback dialog; dsh-vscode-bridge merges the Host bridge and VS Code Client shell into one package and injects VS Code overrides for diff (vscode.diff), coderef file+line jumps, and integrated terminal prefill.",
+      "guard": "packages/dsh-vscode-bridge/tests/shell-bundle.spec.ts && .dependency-cruiser.cjs"
+    },
+    {
+      "id": "A13",
+      "statement": "ITurnIndexStore persists per-session turn-changes state atomically (tmp + rename, schemaVersion=1) under $DSH_HOME/turn-changes/sessions so a recreated TurnChangeLedger restores entries, baselines, turn metadata, diff, and revert capability while quarantining corrupt or incompatible index files without crashing startup.",
+      "guard": "packages/dsh-turn-changes/tests/index-store.spec.ts"
+    },
+    {
+      "id": "A14",
+      "statement": "ICheckpointPlanner and ICheckpointExecutor merge [targetTurn..latest] active turns to each path's earliest before state for single-pass rollback; default-revert already-accepted files with acceptedWillRevert warnings, flag manual-edit conflicts defaulting to overwrite (skippable via skipConflictPaths/overwriteConflicts), abort with zero disk writes on missing blobs or unrecoverable baselines, and persist a single-slot lastRollback snapshot for undoRollback.",
+      "guard": "packages/dsh-turn-changes/tests/checkpoint-rollback.spec.ts"
+    },
+    {
+      "id": "A15",
+      "statement": "In-place progress rollback keeps DSH native session/fork untouched, optionally appends a developer/message with empty content and surfaceOp=replace to remove [targetTurn..latest] from the LLM-visible surface without mutating append-only .jsonl.zstd logs, and preserves node-0 system/message integrity.",
+      "guard": "packages/dsh-turn-changes/tests/checkpoint-rollback.spec.ts"
+    }
+  ]
+}

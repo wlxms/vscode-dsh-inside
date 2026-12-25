@@ -1,0 +1,5 @@
+- insert:
+    - id: dsh-vscode-bridge
+      name: '@vscode-dsh-inside/dsh-vscode-bridge'
+      config:
+        dshVersion: '0.3.0-rc.4'
