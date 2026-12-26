@@ -123,7 +123,15 @@ export function registerBridgeHttpRoutes(params: {
           return
         }
         const request = new Request(`http://127.0.0.1${normalized}`, { method: 'GET' })
-        await writeFetchResponse(res, await host.fetchBundle(request))
+        const bundleResponse = await host.fetchBundle(request)
+
+        if (bundleResponse.status === 404 && host.dispatchWebRoute) {
+          const pathname = new URL(normalized, 'http://127.0.0.1').pathname
+          const handled = await host.dispatchWebRoute(pathname, req, res, normalized)
+          if (handled) return
+        }
+
+        await writeFetchResponse(res, bundleResponse)
       },
     }),
     host.registerRoute({

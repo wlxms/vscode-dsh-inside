@@ -22,7 +22,7 @@ type MinimalSessionLike = {
   readonly surface?: {
     readonly nodes?: readonly number[]
   }
-  readonly log?: readonly { readonly type?: string }[]
+  eventAt?(seq: number): MinimalSessionEventLike | undefined
   append?(
     type: string,
     data: unknown,
@@ -157,7 +157,8 @@ export function apply(ctx: MinimalCordisContext, config: TurnChangesConfig = {})
         if (startIdx === -1) {
           return { rewound: false, note: 'no surface messages found at or after target turn' }
         }
-        const firstEvent = session.log?.[nodes[0] ?? -1]
+        const firstNodeSeq = nodes[0]
+        const firstEvent = typeof firstNodeSeq === 'number' ? session.eventAt?.(firstNodeSeq) : undefined
         if (startIdx === 0 && firstEvent?.type === 'system/message') {
           startIdx = 1
         }

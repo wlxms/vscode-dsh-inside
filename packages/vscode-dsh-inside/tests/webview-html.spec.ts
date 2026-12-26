@@ -24,12 +24,15 @@ describe('Sidebar Webview HTML and CSP (A7)', () => {
     })
 
     expect(html).toContain("script-src 'nonce-abc123' 'unsafe-eval' vscode-webview://test")
+    expect(html).toContain("frame-src 'self' about: data: blob: vscode-webview://test")
     expect(html).not.toMatch(/script-src[^;]*'unsafe-inline'/)
     expect(html).toContain('globalThis.__DSH_TRANSPORT__')
     expect(html).toContain('globalThis.__DSH_VSCODE_BRIDGE__')
     expect(html).toContain('workspaceRoot: "d:/work/demo-app"')
     expect(html).toContain('lastSessionId: "sess-last-42"')
     expect(html).toContain('loadBundle: bridgeLoadBundle')
+    expect(html).toContain('installPluginAssetHooks')
+    expect(html).toContain('bridgeResolveBundleUri')
     expect(html).toContain('ownsHost: true')
   })
 

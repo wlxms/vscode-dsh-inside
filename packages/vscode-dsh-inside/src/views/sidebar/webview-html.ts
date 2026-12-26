@@ -142,10 +142,122 @@ export function buildBootstrapShimScript(workspaceRoot?: string, lastSessionId?:
     reqSeq += 1;
     const requestId = 'b-' + reqSeq;
     return new Promise((resolve, reject) => {
-      pendingBundle.set(requestId, { resolve, reject });
+      pendingBundle.set(requestId, { resolve, reject, resolveOnly: false });
       vscode.postMessage({ type: 'dsh.bundle.load', requestId, url });
     });
   }
+
+  function bridgeResolveBundleUri(url) {
+    reqSeq += 1;
+    const requestId = 'a-' + reqSeq;
+    return new Promise((resolve, reject) => {
+      pendingBundle.set(requestId, { resolve, reject, resolveOnly: true });
+      vscode.postMessage({ type: 'dsh.bundle.load', requestId, url });
+    });
+  }
+
+  const hookedDocs = new WeakSet();
+
+  function isPluginScriptUrl(raw) {
+    if (typeof raw !== 'string' || raw.length === 0) return false;
+    return raw.startsWith('/plugins/') || raw.startsWith('./plugins/') || raw.startsWith('plugins/');
+  }
+
+  function normalizePluginScriptUrl(raw) {
+    if (raw.startsWith('./')) return '/' + raw.slice(2);
+    return raw.startsWith('/') ? raw : '/' + raw;
+  }
+
+  function hookIframeDocument(frame) {
+    try {
+      const doc = frame && frame.contentDocument;
+      const win = frame && frame.contentWindow;
+      if (!doc || !win || hookedDocs.has(doc)) return;
+      installPluginAssetHooks(win, doc);
+    } catch {
+      // Ignore cross-origin or sandboxed iframes without accessible contentDocument.
+    }
+  }
+
+  const assetSourceCache = new Map();
+
+  function loadAndExecInFrame(targetWin, scriptNode, scriptUri) {
+    const ErrEvent = targetWin.Event || Event;
+    let textPromise = assetSourceCache.get(scriptUri);
+    if (!textPromise) {
+      textPromise = nativeFetch(scriptUri).then((res) => {
+        if (!res.ok) throw new Error('Asset fetch failed: HTTP ' + res.status);
+        return res.text();
+      });
+      assetSourceCache.set(scriptUri, textPromise);
+    }
+    textPromise.then((sourceText) => {
+      try {
+        targetWin.eval(sourceText);
+      } catch (err) {
+        assetSourceCache.delete(scriptUri);
+        console.error('Failed evaluating plugin asset in iframe:', err);
+        scriptNode.dispatchEvent(new ErrEvent('error'));
+        return;
+      }
+      scriptNode.dispatchEvent(new ErrEvent('load'));
+    }, (err) => {
+      assetSourceCache.delete(scriptUri);
+      console.error('Failed fetching plugin asset for iframe:', err);
+      scriptNode.dispatchEvent(new ErrEvent('error'));
+    });
+  }
+
+  function installPluginAssetHooks(targetWin, targetDoc) {
+    if (!targetWin || !targetDoc || hookedDocs.has(targetDoc)) return;
+    hookedDocs.add(targetDoc);
+    const proto = targetWin.Node && targetWin.Node.prototype;
+    if (!proto) return;
+
+    const wrapMethod = (methodName) => {
+      const orig = proto[methodName];
+      if (typeof orig !== 'function') return;
+      proto[methodName] = function(...args) {
+        const node = args[0];
+        const tag = node && typeof node.tagName === 'string' ? node.tagName.toUpperCase() : '';
+        if (tag === 'LINK' && typeof node.getAttribute === 'function') {
+          const rel = String(node.getAttribute('rel') || '').toLowerCase();
+          const href = node.getAttribute('href');
+          if (rel === 'prefetch' && isPluginScriptUrl(href)) {
+            return node;
+          }
+        }
+        if (tag === 'SCRIPT' && typeof node.getAttribute === 'function') {
+          const rawSrc = node.getAttribute('src');
+          if (isPluginScriptUrl(rawSrc)) {
+            const normalized = normalizePluginScriptUrl(rawSrc);
+            bridgeResolveBundleUri(normalized).then((scriptUri) => {
+              if (targetWin !== window) {
+                loadAndExecInFrame(targetWin, node, scriptUri);
+                return;
+              }
+              node.setAttribute('src', scriptUri);
+              orig.apply(this, args);
+            }, () => {
+              const ErrEvent = targetWin.Event || Event;
+              node.dispatchEvent(new ErrEvent('error'));
+            });
+            return node;
+          }
+        }
+        const inserted = orig.apply(this, args);
+        if (tag === 'IFRAME') {
+          hookIframeDocument(node);
+        }
+        return inserted;
+      };
+    };
+
+    wrapMethod('appendChild');
+    wrapMethod('insertBefore');
+  }
+
+  installPluginAssetHooks(window, document);
 
   const nativeFetch = window.fetch.bind(window);
   window.fetch = function(input, init) {
@@ -178,6 +290,10 @@ export function buildBootstrapShimScript(workspaceRoot?: string, lastSessionId?:
       pendingBundle.delete(msg.requestId);
       if (!msg.ok) {
         pending.reject(new Error(msg.message));
+        return;
+      }
+      if (pending.resolveOnly) {
+        pending.resolve(msg.scriptUri);
         return;
       }
       const script = document.createElement('script');
@@ -293,6 +409,7 @@ export function buildConnectedWebviewHtml(params: {
     `img-src ${params.cspSource} data: blob: https:`,
     `font-src ${params.cspSource} data:`,
     `connect-src ${params.cspSource} data: blob:`,
+    `frame-src 'self' about: data: blob: ${params.cspSource}`,
     `worker-src blob: ${params.cspSource}`,
   ].join('; ')
 

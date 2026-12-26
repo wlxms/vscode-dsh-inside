@@ -181,4 +181,69 @@ describe('bridge proxy content-encoding stripping', () => {
       '/dsh-ppt/previews/:GET:/dsh-ppt/previews/abc.jpg',
     ])
   })
+
+  it('falls back to dispatchWebRoute when /bundle returns 404 for plugin-served assets like mermaid.js', async () => {
+    const routes = new Map<string, (req: IncomingMessage, res: ServerResponse) => void | Promise<void>>()
+    const webRouteCalls: string[] = []
+    const auth = new BridgeTokenAuth('asset-test-token')
+    const disposeRoutes = registerBridgeHttpRoutes({
+      auth,
+      proxyAllowPrefixes: DEFAULT_PROXY_ALLOW_PREFIXES,
+      rpcAllowChannels: DEFAULT_RPC_ALLOW_CHANNELS,
+      loopbackBaseUrl: 'http://127.0.0.1:1',
+      host: {
+        dshVersion: '0.3.0-rc.4',
+        port: 0,
+        registerRoute(route) {
+          routes.set(route.path, route.handler)
+          return () => { routes.delete(route.path) }
+        },
+        registerUpgrade: () => () => undefined,
+        getBootGraph: () => ({}),
+        fetchBundle: () => new Response('not found', { status: 404 }),
+        dispatchApi: () => new Response(''),
+        dispatchWebRoute(channel, req, res, rewrittenUrl) {
+          webRouteCalls.push(`${channel}:${req.method}:${rewrittenUrl}`)
+          const body = 'window.__GenuiAssets__ = { mermaid: {} };'
+          res.writeHead(200, {
+            'content-type': 'text/javascript; charset=utf-8',
+            'content-length': String(Buffer.byteLength(body)),
+          })
+          res.end(body)
+          return true
+        },
+        openStream: () => ({ [Symbol.asyncIterator]: () => ({ next: () => Promise.resolve({ done: true, value: undefined }) }) }),
+        onBundleRebuilt: () => () => undefined,
+        onChangeSignal: () => () => undefined,
+        readFrontendIndex: async () => undefined,
+        readFrontendAsset: async () => undefined,
+      },
+    })
+
+    const bridge = createServer((req, res) => {
+      const handler = routes.get('/dsh-vscode-bridge/bundle')
+      if (!handler) {
+        res.writeHead(404)
+        res.end()
+        return
+      }
+      void handler(req, res)
+    })
+    await new Promise<void>(resolve => bridge.listen(0, '127.0.0.1', resolve))
+    const bridgePort = (bridge.address() as AddressInfo).port
+    cleanups.push(async () => {
+      disposeRoutes()
+      await new Promise<void>(resolve => bridge.close(() => resolve()))
+    })
+
+    const assetPath = '/plugins/@changfenhuang/dsh-genui/assets/mermaid.js?rev=r42'
+    const res = await fetch(`http://127.0.0.1:${bridgePort}/dsh-vscode-bridge/bundle?url=${encodeURIComponent(assetPath)}`, {
+      headers: { [DSH_VSCODE_BRIDGE_TOKEN_HEADER]: 'asset-test-token' },
+    })
+    expect(res.status).toBe(200)
+    expect(await res.text()).toContain('__GenuiAssets__')
+    expect(webRouteCalls).toEqual([
+      `/plugins/@changfenhuang/dsh-genui/assets/mermaid.js:GET:${assetPath}`,
+    ])
+  })
 })

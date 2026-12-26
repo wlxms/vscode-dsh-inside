@@ -127,7 +127,14 @@ function createFacadeFromContext(ctx: MinimalCordisContext, config: BridgeConfig
       const normalizedChannel = channel.replace(/\/+$/, '')
       const pathname = new URL(rewrittenUrl, 'http://127.0.0.1').pathname
       const route = ctx.webServer.match?.(pathname)
-      if (!route || route.path !== normalizedChannel) return false
+      if (!route) return false
+      const routePath = route.path.replace(/\/+$/, '')
+      const isPluginPrefix = normalizedChannel.startsWith('/plugins/')
+        && route.kind === 'prefix'
+        && routePath.startsWith('/plugins/')
+        && routePath !== '/plugins'
+        && normalizedChannel.startsWith(`${routePath}/`)
+      if (routePath !== normalizedChannel && !isPluginPrefix) return false
 
       const prevUrl = req.url
       req.url = rewrittenUrl
