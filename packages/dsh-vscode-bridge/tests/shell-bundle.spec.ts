@@ -112,8 +112,11 @@ describe('dsh-vscode-bridge client bundle (merged shell + openers)', () => {
     const compactStyle = injectedStyles.find(el => el.id === 'dsh-client-ui-vscode-shell-styles')
     expect(compactStyle?.textContent).not.toMatch(/\[data-slot="sidebar\.workspaces"\],/)
     expect(compactStyle?.textContent).toContain('.dshRestartNotice')
+    expect(compactStyle?.textContent).toContain('padding: 0 !important;')
     expect(compactStyle?.textContent).toContain('aria-label="添加工作区"')
     expect(compactStyle?.textContent).toContain('[data-slot="conversation.hero.workspace"]')
+    expect(compactStyle?.textContent).toContain('[data-rightbar-col]')
+    expect(compactStyle?.textContent).toContain('grid-column: 2 / -1 !important;')
 
     const filterStyle = injectedStyles.find(el => el.id === 'dsh-client-ui-vscode-shell-workspace-filter')
     expect(filterStyle?.textContent).toContain('[data-row-key="workspace:ws-demo-1"]')

@@ -1,5 +1,10 @@
-import type { HostToWebviewMessage } from '@vscode-dsh-inside/protocol'
+import type { HostToWebviewMessage, SidebarTabTarget } from '@vscode-dsh-inside/protocol'
 import { ComposerChipSink } from './composer/chip-injector.js'
+import {
+  installSidebarRightInterceptor,
+  type InterceptedSidebarHandle,
+  type SidebarRightLike,
+} from './layout/sidebar-tab-router.js'
 import { VscodeThemeSink } from './layout/vscode-theme-sink.js'
 import type { VscodeBridgeWindowHandle } from './models/shell-messages.js'
 
@@ -52,7 +57,9 @@ type ShellClientDeps = {
   readonly workspaces?: WorkspacesLike
   readonly sessions?: SessionsLike
   readonly uiWorkspace?: UiWorkspaceLike
+  readonly sidebarRight?: unknown
   readonly getService?: (name: string) => unknown
+  readonly inject?: (deps: readonly string[], callback: (ctx: { get?(serviceName: string): unknown; effect?(factory: () => () => void, label?: string): void }) => void) => (() => void) | void
 }
 
 type GlobalWithBridge = {
@@ -153,9 +160,12 @@ function bindCurrentWorkspace(
   sessions?: SessionsLike,
   uiWorkspace?: UiWorkspaceLike,
   onWorkspaceResolved?: (workspaceId: string) => void,
+  options?: { readonly preferredSessionId?: string; readonly reportActiveSession?: boolean },
 ): () => void {
   const root = bridge.workspaceRoot?.trim()
   if (!root || !workspaces?.create) return () => {}
+  const reportActive = options?.reportActiveSession !== false
+  const preferredId = options?.preferredSessionId ?? bridge.lastSessionId
 
   let disposed = false
   let started = false
@@ -170,7 +180,7 @@ function bindCurrentWorkspace(
   }
 
   const syncActiveSession = (): void => {
-    if (disposed || !restored || !resolvedWorkspaceId) return
+    if (disposed || !restored || !resolvedWorkspaceId || !reportActive) return
     const byId = sessions?.list?.getSnapshot().byId
     if (!byId) return
 
@@ -200,7 +210,7 @@ function bindCurrentWorkspace(
 
     const byId = sessions?.list?.getSnapshot().byId
     const restoreSessionId = uiWorkspace?.openSession && byId
-      ? chooseInitialSessionId(workspaceItem, byId, targetKey, bridge.lastSessionId)
+      ? chooseInitialSessionId(workspaceItem, byId, targetKey, preferredId)
       : undefined
 
     if (restoreSessionId) {
@@ -212,7 +222,7 @@ function bindCurrentWorkspace(
     }
 
     restored = true
-    bridge.post({ type: 'shell.workspaceReady', workspaceRoot: root })
+    if (reportActive) bridge.post({ type: 'shell.workspaceReady', workspaceRoot: root })
     syncActiveSession()
   }
 
@@ -282,9 +292,11 @@ export function composeVscodeShellClient(deps: ShellClientDeps = {}): () => void
   const bridge = g.__DSH_VSCODE_BRIDGE__
   if (!bridge) return () => {}
 
+  const isTabMode = bridge.tabTarget !== undefined
   const themeSink = new VscodeThemeSink()
   const chipSink = new ComposerChipSink()
   const removeStyles = themeSink.installCompactStyles()
+  const removeTabStyles = isTabMode ? themeSink.installTabModeStyles() : () => {}
 
   const opener = {
     openDiff(req: { readonly path: string; readonly sessionId?: string; readonly turn?: number }): void {
@@ -313,6 +325,101 @@ export function composeVscodeShellClient(deps: ShellClientDeps = {}): () => void
   const turnChangesUi = (deps.getService?.('turnChangesUi') ?? g.__DSH_TURN_CHANGES_UI__) as { setDiffOpener?(value: typeof opener): void } | undefined
   turnChangesUi?.setDiffOpener?.(opener)
 
+  let sidebarIntercept: InterceptedSidebarHandle | undefined
+  let activeSidebarRight: SidebarRightLike | undefined
+  let pendingTabTarget: SidebarTabTarget | undefined = bridge.tabTarget
+  let tabMountTimer: ReturnType<typeof setTimeout> | undefined
+  let tabMountAttempts = 0
+  let offMountedSub: (() => void) | undefined
+  let disposed = false
+
+  const clearTabTimers = (): void => {
+    if (tabMountTimer !== undefined) {
+      clearTimeout(tabMountTimer)
+      tabMountTimer = undefined
+    }
+    offMountedSub?.()
+    offMountedSub = undefined
+  }
+
+  const scheduleTabRetry = (): void => {
+    if (disposed || tabMountAttempts >= 40 || tabMountTimer !== undefined) return
+    tabMountAttempts += 1
+    tabMountTimer = setTimeout(() => {
+      tabMountTimer = undefined
+      flushTabTarget()
+    }, 250)
+  }
+
+  const flushTabTarget = (): void => {
+    if (disposed || !isTabMode || !pendingTabTarget || !sidebarIntercept || !activeSidebarRight) return
+    const target = pendingTabTarget
+    if (target.sessionId && deps.uiWorkspace?.openSession) {
+      try { deps.uiWorkspace.openSession(target.sessionId) } catch { /* wait until session list settles */ }
+    }
+    const mountedId = activeSidebarRight.mounted?.getSnapshot()
+    if (target.sessionId && activeSidebarRight.mounted && mountedId !== target.sessionId) {
+      if (!offMountedSub) {
+        offMountedSub = activeSidebarRight.mounted.subscribe(() => {
+          flushTabTarget()
+        })
+      }
+      scheduleTabRetry()
+      return
+    }
+
+    if (!mountedId && activeSidebarRight.mounted) {
+      if (!offMountedSub) {
+        offMountedSub = activeSidebarRight.mounted.subscribe(() => {
+          flushTabTarget()
+        })
+      }
+      scheduleTabRetry()
+      return
+    }
+
+    try {
+      sidebarIntercept.openLocally(target)
+      pendingTabTarget = undefined
+      tabMountAttempts = 0
+      clearTabTimers()
+    } catch {
+      scheduleTabRetry()
+    }
+  }
+
+  const attachSidebarRight = (candidate: unknown): (() => void) => {
+    if (disposed || sidebarIntercept || !candidate || typeof candidate !== 'object') return () => {}
+    if (!bridge.openSidebarTab) return () => {}
+    const sr = candidate as SidebarRightLike
+    activeSidebarRight = sr
+    sidebarIntercept = installSidebarRightInterceptor(
+      sr,
+      target => bridge.openSidebarTab?.(target),
+      { isTabMode },
+    )
+    if (isTabMode) flushTabTarget()
+    return () => {
+      sidebarIntercept?.dispose()
+      sidebarIntercept = undefined
+      activeSidebarRight = undefined
+    }
+  }
+
+  let detachSidebarRight = attachSidebarRight(deps.sidebarRight ?? deps.getService?.('sidebarRight'))
+  let disposeSidebarRightInject: (() => void) | undefined
+  if (!sidebarIntercept && deps.inject) {
+    const maybeDispose = deps.inject(['sidebarRight'], (subCtx) => {
+      const cleanup = attachSidebarRight(subCtx.get?.('sidebarRight'))
+      if (subCtx.effect) {
+        subCtx.effect(() => cleanup, 'dsh-vscode-bridge: sidebarRight-intercept')
+        return
+      }
+      detachSidebarRight = cleanup
+    })
+    if (typeof maybeDispose === 'function') disposeSidebarRightInject = maybeDispose
+  }
+
   const disposeWorkspaceOverride = deps.slots
     ? deps.slots.inject('conversation.hero.workspace', () => deps.slots!.register({
         name: 'conversation.hero.workspace',
@@ -327,13 +434,22 @@ export function composeVscodeShellClient(deps: ShellClientDeps = {}): () => void
     deps.sessions,
     deps.uiWorkspace,
     (workspaceId) => {
-      removeWorkspaceFilter = themeSink.applyWorkspaceFilter(workspaceId)
+      if (!isTabMode) removeWorkspaceFilter = themeSink.applyWorkspaceFilter(workspaceId)
     },
+    isTabMode
+      ? { preferredSessionId: bridge.tabTarget?.sessionId, reportActiveSession: false }
+      : undefined,
   )
 
   const offMessage = bridge.onMessage((msg: HostToWebviewMessage) => {
     if (msg.type === 'shell.theme') {
       themeSink.applyTheme(msg.mode)
+      return
+    }
+    if (msg.type === 'shell.openTabTarget' && isTabMode) {
+      pendingTabTarget = msg.target
+      tabMountAttempts = 0
+      flushTabTarget()
       return
     }
     if (msg.type === 'shell.insertChips') {
@@ -347,11 +463,16 @@ export function composeVscodeShellClient(deps: ShellClientDeps = {}): () => void
   })
 
   return () => {
+    disposed = true
+    clearTabTimers()
     offMessage()
+    disposeSidebarRightInject?.()
+    detachSidebarRight()
     disposeWorkspaceBind()
     disposeWorkspaceOverride()
     removeWorkspaceFilter?.()
     chipSink.dispose()
+    removeTabStyles()
     removeStyles()
     if (g.__DSH_TURN_CHANGES_OPENER__ === opener) delete g.__DSH_TURN_CHANGES_OPENER__
     if (g.__DSH_CODEREF_OPENERS__ === coderefOpeners) delete g.__DSH_CODEREF_OPENERS__

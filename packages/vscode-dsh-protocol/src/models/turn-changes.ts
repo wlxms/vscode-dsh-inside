@@ -15,6 +15,7 @@ export const DSH_TURN_CHANGES_ROUTES = {
   checkpointPreview: '/dsh-turn-changes/checkpoint-preview',
   rollbackToTurn: '/dsh-turn-changes/rollback-to-turn',
   undoRollback: '/dsh-turn-changes/undo-rollback',
+  inheritFork: '/dsh-turn-changes/inherit-fork',
   clearResolved: '/dsh-turn-changes/clear-resolved',
 } as const
 
@@ -143,6 +144,20 @@ export type CheckpointUndoResponse = {
   readonly deletedCount: number
   readonly reactivatedTurns: readonly number[]
   readonly contextRestored?: boolean
+  readonly entries: readonly ChangeEntryRecord[]
+  readonly turns: readonly TurnHistorySnapshot[]
+  readonly rollbacks?: Readonly<Record<string, TurnRollbackSummaryRecord>>
+}
+
+export type InheritForkRequest = {
+  readonly childSessionId: string
+  readonly parentSessionId: string
+  readonly upToTurn?: number
+}
+
+export type InheritForkResponse = {
+  readonly ok: boolean
+  readonly inheritedTurns: number
   readonly entries: readonly ChangeEntryRecord[]
   readonly turns: readonly TurnHistorySnapshot[]
   readonly rollbacks?: Readonly<Record<string, TurnRollbackSummaryRecord>>

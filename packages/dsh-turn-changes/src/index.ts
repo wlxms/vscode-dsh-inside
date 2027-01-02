@@ -17,6 +17,7 @@ type MinimalSessionLike = {
   readonly header?: {
     readonly cwd?: string
     readonly origin?: string
+    readonly parentSession?: string
     readonly delegationDepth?: number
   }
   readonly surface?: {
@@ -73,8 +74,6 @@ type MinimalCordisContext = {
   }
   effect(factory: () => () => void, label?: string): void
 }
-
-const SHELL_TOOL_PATTERN = /bash|shell|pwsh|powershell|cmd|terminal|exec|run_command|run_code/i
 
 function eligibleCwd(session: MinimalSessionLike | undefined): string | undefined {
   const header = session?.header
@@ -213,7 +212,8 @@ export function apply(ctx: MinimalCordisContext, config: TurnChangesConfig = {})
     enqueue(() => composed.hydrate().then(() => undefined))
 
     const activeTurnBySession = new Map<string, number>()
-    const shellUsedTurns = new Set<string>()
+    const touchedPathsByTurn = new Map<string, Set<string>>()
+    const autoInheritedSessions = new Set<string>()
     const execMeta = new WeakMap<object, { readonly sessionId: string; readonly turn: number; readonly cwd: string }>()
 
     const recordIntent = async (target: unknown, actor: unknown, action: ChangeAction, sourceTool: string): Promise<void> => {
@@ -236,6 +236,14 @@ export function apply(ctx: MinimalCordisContext, config: TurnChangesConfig = {})
       if (!rawPath) return
       const relPath = resolveRelativeTarget(meta.cwd, rawPath)
       if (!relPath) return
+
+      const turnKey = `${meta.sessionId}#${meta.turn}`
+      let touched = touchedPathsByTurn.get(turnKey)
+      if (!touched) {
+        touched = new Set<string>()
+        touchedPathsByTurn.set(turnKey, touched)
+      }
+      touched.add(relPath)
 
       const baseline = await readBaselineFile(meta.cwd, relPath)
       if (baseline) {
@@ -260,9 +268,6 @@ export function apply(ctx: MinimalCordisContext, config: TurnChangesConfig = {})
 
       if (exec && sessionId && cwd && typeof turn === 'number') {
         execMeta.set(exec, { sessionId, turn, cwd })
-        if (typeof exec.name === 'string' && SHELL_TOOL_PATTERN.test(exec.name)) {
-          shellUsedTurns.add(`${sessionId}#${turn}`)
-        }
       }
       return typeof rawNext === 'function' ? (rawNext as () => unknown)() : undefined
     })
@@ -297,13 +302,16 @@ export function apply(ctx: MinimalCordisContext, config: TurnChangesConfig = {})
 
       if (event.type === 'turn/start') {
         activeTurnBySession.set(sessionId, turn)
+        const parentSessionId = session.header?.parentSession
+        if (parentSessionId && parentSessionId !== sessionId && !autoInheritedSessions.has(sessionId)) {
+          autoInheritedSessions.add(sessionId)
+          enqueue(async () => {
+            await composed.ledger.inheritFromParent(sessionId, parentSessionId, Math.max(0, turn - 1))
+          })
+        }
         if (typeof event.seq === 'number') {
           composed.ledger.recordTurnMetadata(sessionId, turn, cwd, { startSeq: event.seq })
         }
-        enqueue(async () => {
-          const files = await composed.snapshotter.snapshot(cwd)
-          await composed.ledger.captureTurnStart(sessionId, turn, cwd, files)
-        })
         return
       }
 
@@ -317,15 +325,21 @@ export function apply(ctx: MinimalCordisContext, config: TurnChangesConfig = {})
 
       if (event.type === 'turn/end') {
         const turnKey = `${sessionId}#${turn}`
-        const touchedOnly = !shellUsedTurns.has(turnKey)
-        shellUsedTurns.delete(turnKey)
+        const touched = touchedPathsByTurn.get(turnKey)
+        touchedPathsByTurn.delete(turnKey)
         activeTurnBySession.delete(sessionId)
         if (typeof event.seq === 'number') {
           composed.ledger.recordTurnMetadata(sessionId, turn, cwd, { endSeq: event.seq })
         }
         enqueue(async () => {
-          const files = await composed.snapshotter.snapshot(cwd)
-          await composed.ledger.finalizeTurn(sessionId, turn, cwd, files, { touchedOnly })
+          const files: ITurnBaselineFile[] = []
+          if (touched) {
+            for (const relPath of touched) {
+              const current = await readBaselineFile(cwd, relPath)
+              if (current && current.existed) files.push(current)
+            }
+          }
+          await composed.ledger.finalizeTurn(sessionId, turn, cwd, files, { touchedOnly: true })
         })
       }
     })

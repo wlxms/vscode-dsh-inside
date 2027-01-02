@@ -33,6 +33,8 @@ export type {
   CheckpointRollbackResponse,
   CheckpointUndoRequest,
   CheckpointUndoResponse,
+  InheritForkRequest,
+  InheritForkResponse,
   TurnChangeEntryRecord,
   TurnChangesDiffResponse,
   TurnChangesListResponse,
@@ -42,6 +44,7 @@ export type {
 } from './models/turn-changes.js'
 export type {
   HostToWebviewMessage,
+  SidebarTabTarget,
   VscodeThemeMode,
   WebviewToHostMessage,
 } from './models/shell-link.js'

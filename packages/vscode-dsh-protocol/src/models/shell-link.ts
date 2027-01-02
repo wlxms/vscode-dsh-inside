@@ -3,6 +3,16 @@ import type { PromptChipData, SerializedPromptChip } from './chips.js'
 
 export type VscodeThemeMode = 'dark' | 'light'
 
+export type SidebarTabTarget = {
+  readonly action: 'resource' | 'tab' | 'content'
+  readonly sessionId?: string
+  readonly address?: string
+  readonly kind?: string
+  readonly params?: unknown
+  readonly content?: unknown
+  readonly title?: string
+}
+
 export type WebviewToHostMessage =
   | {
       readonly type: 'dsh.fetch'
@@ -73,6 +83,10 @@ export type WebviewToHostMessage =
       readonly path: string
       readonly sessionId?: string
       readonly turn?: number
+    }
+  | {
+      readonly type: 'shell.openSidebarTab'
+      readonly target: SidebarTabTarget
     }
   | {
       readonly type: 'shell.workspaceReady'
@@ -161,6 +175,10 @@ export type HostToWebviewMessage =
       readonly type: 'shell.status'
       readonly connected: boolean
       readonly message?: string
+    }
+  | {
+      readonly type: 'shell.openTabTarget'
+      readonly target: SidebarTabTarget
     }
   | {
       readonly type: 'coderef.symbolsResult'

@@ -3,6 +3,7 @@ import type { IThemeSink } from '../interfaces/vscode-shell.js'
 import {
   CHIP_TRAY_ELEMENT_ID,
   COMPACT_SHELL_STYLE_ID,
+  TAB_MODE_STYLE_ID,
   WORKSPACE_FILTER_STYLE_ID,
 } from '../models/shell-messages.js'
 
@@ -17,6 +18,8 @@ html[data-dsh-vscode-shell="active"] {
   --dsh-composer-dock-inset: 0px !important;
 }
 html[data-dsh-vscode-shell="active"] body {
+  margin: 0 !important;
+  padding: 0 !important;
   background: var(--vscode-sideBar-background, var(--dsh-bg));
   color: var(--vscode-foreground, var(--dsh-fg));
 }
@@ -44,6 +47,13 @@ html[data-dsh-vscode-shell="active"] button[aria-haspopup="menu"]:has([class*="_
 }
 html[data-dsh-vscode-shell="active"] button {
   max-width: none;
+}
+html[data-dsh-vscode-shell="active"]:not([data-dsh-vscode-tab-mode="active"]) [data-rightbar-col],
+html[data-dsh-vscode-shell="active"]:not([data-dsh-vscode-tab-mode="active"]) [data-sidebar-right-panel] {
+  display: none !important;
+}
+html[data-dsh-vscode-shell="active"]:not([data-dsh-vscode-tab-mode="active"]) [class*="centerCol"] {
+  grid-column: 2 / -1 !important;
 }
 html[data-dsh-vscode-shell="active"] [role="main"] {
   padding-inline: 2px;
@@ -79,6 +89,34 @@ html[data-dsh-vscode-shell="active"] [data-slot="conversation.input.activity"] {
   all: unset;
   cursor: pointer;
   opacity: 0.75;
+}
+`
+
+const TAB_MODE_CSS = `
+html[data-dsh-vscode-tab-mode="active"] [class*="sidebarCol"],
+html[data-dsh-vscode-tab-mode="active"] [class*="centerCol"],
+html[data-dsh-vscode-tab-mode="active"] [class*="handle"],
+html[data-dsh-vscode-tab-mode="active"] [class*="leadingSeat"] {
+  display: none !important;
+}
+html[data-dsh-vscode-tab-mode="active"] [data-rightbar-col],
+html[data-dsh-vscode-tab-mode="active"] [data-rightbar-col] > *,
+html[data-dsh-vscode-tab-mode="active"] [data-sidebar-right-open] {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: none !important;
+  --dsh-sidebar-right-panel-width: 100vw !important;
+  pointer-events: auto !important;
+}
+html[data-dsh-vscode-tab-mode="active"] [data-sidebar-right-open] [data-dockkit-host="dock"] {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  transform: none !important;
+  visibility: visible !important;
 }
 `
 
@@ -122,6 +160,25 @@ html[data-dsh-vscode-shell="active"] [data-slot="sidebar.workspaces"] [class*="_
     return () => {
       style.remove()
       delete document.documentElement.dataset.dshVscodeWorkspaceId
+    }
+  }
+
+  installTabModeStyles(): () => void {
+    const existing = document.getElementById(TAB_MODE_STYLE_ID)
+    if (existing) {
+      document.documentElement.dataset.dshVscodeTabMode = 'active'
+      return () => {}
+    }
+
+    const style = document.createElement('style')
+    style.id = TAB_MODE_STYLE_ID
+    style.textContent = TAB_MODE_CSS
+    document.head.appendChild(style)
+    document.documentElement.dataset.dshVscodeTabMode = 'active'
+
+    return () => {
+      style.remove()
+      delete document.documentElement.dataset.dshVscodeTabMode
     }
   }
 }

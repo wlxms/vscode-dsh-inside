@@ -86,6 +86,7 @@ export class TurnChangeLedger implements ITurnChangeLedger {
   private readonly baselines = new Map<string, ITurnBaselineFile>()
   private readonly turnStates = new Map<string, MutableTurnState>()
   private readonly lastRollbackBySession = new Map<string, StoredRollbackSnapshot>()
+  private readonly parentBySession = new Map<string, { readonly parentSessionId: string; readonly inheritedUpToTurn?: number }>()
   private readonly persistQueueBySession = new Map<string, Promise<void>>()
   private readonly exclusiveQueueBySession = new Map<string, Promise<void>>()
   private readonly listeners = new Set<(snapshot: TurnChangesListResponse) => void>()
@@ -216,6 +217,81 @@ export class TurnChangeLedger implements ITurnChangeLedger {
     return reactivated
   }
 
+  async inheritFromParent(
+    childSessionId: string,
+    parentSessionId: string,
+    upToTurn?: number,
+  ): Promise<number> {
+    if (!childSessionId || !parentSessionId || childSessionId === parentSessionId) return 0
+
+    const maxTurn = upToTurn !== undefined && Number.isInteger(upToTurn) ? upToTurn : Number.POSITIVE_INFINITY
+    const existingChildTurns = new Set<number>()
+    for (const state of this.turnStates.values()) {
+      if (state.sessionId === childSessionId) existingChildTurns.add(state.turn)
+    }
+
+    const collectedByTurn = new Map<number, MutableTurnState>()
+    const visited = new Set<string>([childSessionId])
+    let cursor: string | undefined = parentSessionId
+    let cursorLimit = maxTurn
+
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor)
+      for (const state of this.turnStates.values()) {
+        if (state.sessionId !== cursor) continue
+        if (state.status !== 'active') continue
+        if (state.turn > cursorLimit) continue
+        if (existingChildTurns.has(state.turn) || collectedByTurn.has(state.turn)) continue
+        collectedByTurn.set(state.turn, state)
+      }
+      const parentMeta = this.parentBySession.get(cursor)
+      if (!parentMeta) break
+      cursor = parentMeta.parentSessionId
+      if (parentMeta.inheritedUpToTurn !== undefined) {
+        cursorLimit = Math.min(cursorLimit, parentMeta.inheritedUpToTurn)
+      }
+    }
+
+    const copiedTurns = [...collectedByTurn.values()].sort((a, b) => a.turn - b.turn)
+    for (const source of copiedTurns) {
+      const cloned: MutableTurnState = {
+        id: turnIdFor(childSessionId, source.turn),
+        sessionId: childSessionId,
+        turn: source.turn,
+        rootDir: source.rootDir,
+        status: source.status,
+        startedAt: source.startedAt,
+        endedAt: source.endedAt,
+        startSeq: source.startSeq,
+        endSeq: source.endSeq,
+        promptPreview: source.promptPreview,
+        beforeCaptured: source.beforeCaptured,
+        touchedOnly: source.touchedOnly,
+        beforeMap: new Map([...source.beforeMap.entries()].map(([k, v]) => [k, { ...v }])),
+        missingBeforeKeys: new Set(source.missingBeforeKeys),
+        afterMap: new Map([...source.afterMap.entries()].map(([k, v]) => [k, { ...v }])),
+        semanticByPath: new Map([...source.semanticByPath.entries()].map(([k, v]) => [k, { ...v }])),
+        changes: new Map([...source.changes.entries()].map(([k, v]) => [k, { ...v }])),
+      }
+      this.turnStates.set(cloned.id, cloned)
+    }
+
+    this.parentBySession.set(childSessionId, {
+      parentSessionId,
+      ...(Number.isFinite(maxTurn) ? { inheritedUpToTurn: maxTurn } : {}),
+    })
+
+    if (copiedTurns.length > 0) {
+      await this.rebuildSessionProjection(childSessionId)
+      await this.persistSessionNow(childSessionId)
+      this.emit()
+      return copiedTurns.length
+    }
+
+    await this.persistSessionNow(childSessionId)
+    return 0
+  }
+
   exportSessionDocument(sessionId: string): SessionIndexDocumentV1 | undefined {
     const sessionTurns = [...this.turnStates.values()]
       .filter(state => state.sessionId === sessionId)
@@ -234,8 +310,9 @@ export class TurnChangeLedger implements ITurnChangeLedger {
       }))
       .sort((a, b) => a.path.localeCompare(b.path))
     const lastRollback = this.lastRollbackBySession.get(sessionId)
+    const parentMeta = this.parentBySession.get(sessionId)
 
-    if (sessionTurns.length === 0 && sessionEntries.length === 0 && sessionBaselines.length === 0 && !lastRollback) {
+    if (sessionTurns.length === 0 && sessionEntries.length === 0 && sessionBaselines.length === 0 && !lastRollback && !parentMeta) {
       return undefined
     }
 
@@ -245,6 +322,8 @@ export class TurnChangeLedger implements ITurnChangeLedger {
       sessionId,
       rootDir,
       updatedAt: Date.now(),
+      ...(parentMeta ? { parentSessionId: parentMeta.parentSessionId } : {}),
+      ...(parentMeta?.inheritedUpToTurn !== undefined ? { inheritedUpToTurn: parentMeta.inheritedUpToTurn } : {}),
       baselines: sessionBaselines,
       entries: sessionEntries,
       turns: sessionTurns.map(state => ({
@@ -325,21 +404,7 @@ export class TurnChangeLedger implements ITurnChangeLedger {
     }
 
     if (signal.kind !== 'deliverable') return
-    const state = this.ensureTurn(signal.sessionId, signal.turn, rootDir)
-    for (const deliverablePath of signal.paths) {
-      const key = normalizeKey(deliverablePath)
-      const absolutePath = rootDir && !path.isAbsolute(key) ? path.join(rootDir, key) : key
-      state.semanticByPath.set(key, { action: 'modified', sourceTool: 'present' })
-      this.upsertFlat({
-        path: key,
-        absolutePath,
-        action: 'modified',
-        origin: 'dsh-semantic',
-        sessionId: signal.sessionId,
-        turn: signal.turn,
-        sourceTool: 'present',
-      })
-    }
+    return
   }
 
   async captureTurnStart(
@@ -887,6 +952,13 @@ export class TurnChangeLedger implements ITurnChangeLedger {
         changes: new Map(turnRec.changes.map(item => [normalizeKey(item.path), item])),
       }
       this.turnStates.set(turnRec.id, state)
+    }
+
+    if (doc.parentSessionId) {
+      this.parentBySession.set(sid, {
+        parentSessionId: doc.parentSessionId,
+        ...(doc.inheritedUpToTurn !== undefined ? { inheritedUpToTurn: doc.inheritedUpToTurn } : {}),
+      })
     }
 
     if (doc.lastRollback) {

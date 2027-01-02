@@ -284,6 +284,24 @@ export function registerTurnChangesRoutes(
     }),
     registerRoute({
       kind: 'exact',
+      path: DSH_TURN_CHANGES_ROUTES.inheritFork,
+      auth: 'anonymous',
+      async handler(req, res) {
+        if (!guard(req, res)) return
+        const body = await readJsonBody(req)
+        if (typeof body.childSessionId !== 'string' || typeof body.parentSessionId !== 'string') {
+          sendJson(res, 400, { error: 'expected childSessionId and parentSessionId' })
+          return
+        }
+        const upToTurn = typeof body.upToTurn === 'number' && Number.isInteger(body.upToTurn)
+          ? body.upToTurn
+          : undefined
+        const inheritedTurns = await ledger.inheritFromParent(body.childSessionId, body.parentSessionId, upToTurn)
+        sendJson(res, 200, { ok: true, inheritedTurns, ...ledger.snapshot() })
+      },
+    }),
+    registerRoute({
+      kind: 'exact',
       path: DSH_TURN_CHANGES_ROUTES.clearResolved,
       auth: 'anonymous',
       handler(req, res) {

@@ -2,7 +2,7 @@ import { composeVscodeShellClient } from './composition.js'
 
 export const name = 'dsh-vscode-bridge-client'
 
-export const inject = ['slots', 'workspaces', 'sessions', 'uiWorkspace']
+export const inject = ['slots', 'workspaces', 'sessions', 'uiWorkspace', 'sidebarRight']
 
 type MinimalClientContext = {
   readonly slots: {
@@ -43,7 +43,9 @@ type MinimalClientContext = {
     openSession?(sessionId: string): void
     startSession?(workspaceId: string, options?: { readonly clearPreviousDraft?: boolean }): void
   }
+  readonly sidebarRight?: unknown
   get?(serviceName: string): unknown
+  inject?(deps: readonly string[], callback: (ctx: { get?(serviceName: string): unknown; effect?(factory: () => () => void, label?: string): void }) => void): (() => void) | void
   effect(factory: () => () => void, label?: string): void
 }
 
@@ -53,6 +55,8 @@ export function apply(ctx: MinimalClientContext): void {
     workspaces: ctx.workspaces,
     sessions: ctx.sessions,
     uiWorkspace: ctx.uiWorkspace,
+    sidebarRight: ctx.sidebarRight,
     getService: ctx.get ? name => ctx.get?.(name) : undefined,
+    inject: ctx.inject ? (deps, cb) => ctx.inject?.(deps, cb) : undefined,
   }), 'dsh-vscode-bridge-client')
 }

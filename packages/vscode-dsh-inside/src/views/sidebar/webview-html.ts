@@ -1,13 +1,20 @@
-import type { IBridgeBootPayload } from '@vscode-dsh-inside/protocol'
-import { DEP_DRAG_MIME, URI_LIST_MIME, VSCODE_URI_LIST_MIME } from '../models/drag-mime.js'
+import type { IBridgeBootPayload, SidebarTabTarget } from '@vscode-dsh-inside/protocol'
+import { DEP_DRAG_MIME, RESOURCE_URLS_MIME, URI_LIST_MIME, VSCODE_URI_LIST_MIME } from '../models/drag-mime.js'
 
 function escapeJsonForScript(value: unknown): string {
   return JSON.stringify(value).replace(/</g, '\\u003c')
 }
 
-export function buildBootstrapShimScript(workspaceRoot?: string, lastSessionId?: string): string {
+export function buildBootstrapShimScript(
+  workspaceRoot?: string,
+  lastSessionId?: string,
+  tabTarget?: SidebarTabTarget,
+  cspNonce?: string,
+): string {
   const workspaceRootLiteral = workspaceRoot ? escapeJsonForScript(workspaceRoot) : 'undefined'
   const lastSessionIdLiteral = lastSessionId ? escapeJsonForScript(lastSessionId) : 'undefined'
+  const tabTargetLiteral = tabTarget ? escapeJsonForScript(tabTarget) : 'undefined'
+  const cspNonceLiteral = cspNonce ? escapeJsonForScript(cspNonce) : '""'
   return `(function(){
   const bootErrors = [];
   globalThis.__DSH_VSCODE_ERRORS__ = bootErrors;
@@ -129,7 +136,7 @@ export function buildBootstrapShimScript(workspaceRoot?: string, lastSessionId?:
       const timer = setTimeout(() => {
         pendingSymbols.delete(requestId);
         resolve([]);
-      }, 300);
+      }, 1500);
       pendingSymbols.set(requestId, (hits) => {
         clearTimeout(timer);
         resolve(Array.isArray(hits) ? hits : []);
@@ -333,35 +340,159 @@ export function buildBootstrapShimScript(workspaceRoot?: string, lastSessionId?:
     for (const listener of listeners) listener(msg);
   });
 
-  window.addEventListener('dragover', (event) => {
+  const INTERNAL_DRAG_MIMES = [
+    'application/x-lexical-drag',
+    'application/x-dsh-session',
+    'application/x-dsh-session-panel-section',
+    'application/x-dsh-model-order',
+    'application/x-dsh-file',
+  ];
+  const ACCEPTED_DRAG_MIMES = [
+    ${JSON.stringify(DEP_DRAG_MIME.toLowerCase())},
+    ${JSON.stringify(VSCODE_URI_LIST_MIME.toLowerCase())},
+    ${JSON.stringify(URI_LIST_MIME.toLowerCase())},
+    ${JSON.stringify(RESOURCE_URLS_MIME.toLowerCase())},
+  ];
+  let dragDepth = 0;
+  let dropOverlay = null;
+
+  function ensureDropOverlay() {
+    if (dropOverlay && dropOverlay.isConnected) return dropOverlay;
+    if (!document.body) return null;
+    const el = document.createElement('div');
+    el.id = 'dsh-vscode-drop-overlay';
+    el.setAttribute('aria-hidden', 'true');
+    el.style.cssText = 'position:fixed;inset:6px;z-index:99999;display:none;align-items:center;justify-content:center;pointer-events:none;border:2px dashed var(--vscode-focusBorder,#3b82f6);border-radius:10px;background:rgba(59,130,246,0.10);color:var(--vscode-foreground,#fff);font-size:12px;font-weight:500;';
+    const pill = document.createElement('span');
+    pill.textContent = '松开以添加引用到 DSH';
+    pill.style.cssText = 'padding:6px 12px;border-radius:999px;background:var(--vscode-editorWidget-background,rgba(24,24,27,0.92));border:1px solid var(--vscode-focusBorder,#3b82f6);';
+    el.appendChild(pill);
+    document.body.appendChild(el);
+    dropOverlay = el;
+    return el;
+  }
+
+  function setDropOverlayVisible(visible) {
+    const el = ensureDropOverlay();
+    if (el) el.style.display = visible ? 'flex' : 'none';
+  }
+
+  function hasType(dt, targetLower) {
+    if (!dt || !dt.types) return false;
+    for (let i = 0; i < dt.types.length; i += 1) {
+      if (String(dt.types[i]).toLowerCase() === targetLower) return true;
+    }
+    return false;
+  }
+
+  function isHandledExternalDrag(dt) {
+    if (!dt) return false;
+    if (INTERNAL_DRAG_MIMES.some((mime) => hasType(dt, mime))) return false;
+    return ACCEPTED_DRAG_MIMES.some((mime) => hasType(dt, mime));
+  }
+
+  function parseUriLines(raw) {
+    return String(raw || '').split(/\\r?\\n/).map((line) => line.trim()).filter((line) => line.length > 0 && !line.startsWith('#'));
+  }
+
+  function extractDropUris(dt) {
+    const fromVscode = dt.getData(${JSON.stringify(VSCODE_URI_LIST_MIME)});
+    if (fromVscode) return parseUriLines(fromVscode);
+    const fromStd = dt.getData(${JSON.stringify(URI_LIST_MIME)});
+    if (fromStd) return parseUriLines(fromStd);
+    const fromRes = dt.getData(${JSON.stringify(RESOURCE_URLS_MIME)}) || dt.getData(${JSON.stringify(RESOURCE_URLS_MIME.toLowerCase())});
+    if (fromRes) {
+      try {
+        const parsed = JSON.parse(fromRes);
+        if (Array.isArray(parsed)) return parsed.filter((item) => typeof item === 'string' && item.trim().length > 0);
+      } catch {
+        return parseUriLines(fromRes);
+      }
+    }
+    return [];
+  }
+
+  window.addEventListener('dragenter', (event) => {
+    if (!isHandledExternalDrag(event.dataTransfer)) return;
     event.preventDefault();
+    dragDepth += 1;
+    setDropOverlayVisible(true);
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-  });
+  }, true);
+
+  window.addEventListener('dragover', (event) => {
+    if (!isHandledExternalDrag(event.dataTransfer)) return;
+    event.preventDefault();
+    setDropOverlayVisible(true);
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  }, true);
+
+  window.addEventListener('dragleave', (event) => {
+    if (dragDepth <= 0) return;
+    dragDepth -= 1;
+    if (dragDepth === 0 || event.clientX <= 0 || event.clientY <= 0 || event.clientX >= window.innerWidth || event.clientY >= window.innerHeight) {
+      dragDepth = 0;
+      setDropOverlayVisible(false);
+    }
+  }, true);
+
+  window.addEventListener('dragend', () => {
+    dragDepth = 0;
+    setDropOverlayVisible(false);
+  }, true);
 
   window.addEventListener('drop', (event) => {
-    event.preventDefault();
+    dragDepth = 0;
+    setDropOverlayVisible(false);
     const dt = event.dataTransfer;
     if (!dt) return;
+    if (INTERNAL_DRAG_MIMES.some((mime) => hasType(dt, mime))) return;
     const depPayload = dt.getData(${JSON.stringify(DEP_DRAG_MIME)});
     if (depPayload) {
+      event.preventDefault();
+      event.stopPropagation();
       vscode.postMessage({ type: 'shell.dropItems', uriList: [], rawText: depPayload });
       return;
     }
-    const rawList = dt.getData(${JSON.stringify(VSCODE_URI_LIST_MIME)}) || dt.getData(${JSON.stringify(URI_LIST_MIME)}) || '';
-    const uriList = rawList.split(/\\r?\\n/).map((line) => line.trim()).filter((line) => line.length > 0 && !line.startsWith('#'));
+    const uriList = extractDropUris(dt);
     const rawText = dt.getData('text/plain') || undefined;
-    if (uriList.length === 0 && !rawText) return;
-    vscode.postMessage({ type: 'shell.dropItems', uriList, rawText });
-  });
+    if (uriList.length > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      vscode.postMessage({ type: 'shell.dropItems', uriList, rawText });
+      return;
+    }
+    if (rawText && !hasType(dt, 'files')) {
+      const trimmed = rawText.trim();
+      const looksLikePath = /^(?:file:\\/\\/|[A-Za-z]:[\\\\/]|\\/[^/])/.test(trimmed);
+      if (looksLikePath) {
+        event.preventDefault();
+        event.stopPropagation();
+        vscode.postMessage({ type: 'shell.dropItems', uriList: [], rawText: trimmed });
+      }
+    }
+  }, true);
 
   document.addEventListener('click', (event) => {
     const anchor = event.target && event.target.closest ? event.target.closest('a[href]') : null;
     if (!anchor) return;
-    const href = anchor.getAttribute('href') || '';
-    if (!href.startsWith('http://') && !href.startsWith('https://')) return;
+    const href = String(anchor.getAttribute('href') || '').trim();
+    if (!/^https?:\\/\\//i.test(href)) return;
     event.preventDefault();
+    if (event.stopPropagation) event.stopPropagation();
+    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
     vscode.postMessage({ type: 'shell.openExternal', url: href });
   }, true);
+
+  const nativeWindowOpen = typeof window.open === 'function' ? window.open.bind(window) : undefined;
+  window.open = function(url, target, features) {
+    const raw = typeof url === 'string' ? url.trim() : (url instanceof URL ? url.toString() : '');
+    if (/^https?:\\/\\//i.test(raw)) {
+      vscode.postMessage({ type: 'shell.openExternal', url: raw });
+      return null;
+    }
+    return nativeWindowOpen ? nativeWindowOpen(url, target, features) : null;
+  };
 
   globalThis.__DSH_TRANSPORT__ = {
     ownsHost: true,
@@ -373,6 +504,7 @@ export function buildBootstrapShimScript(workspaceRoot?: string, lastSessionId?:
   globalThis.__DSH_VSCODE_BRIDGE__ = {
     workspaceRoot: ${workspaceRootLiteral},
     lastSessionId: ${lastSessionIdLiteral},
+    tabTarget: ${tabTargetLiteral},
     post(msg) { vscode.postMessage(msg); },
     onMessage(listener) {
       listeners.add(listener);
@@ -382,12 +514,81 @@ export function buildBootstrapShimScript(workspaceRoot?: string, lastSessionId?:
     openTerminal(command) { vscode.postMessage({ type: 'shell.openTerminal', command }); },
     resolveSymbols: bridgeResolveSymbols,
     openDiff(filePath, sessionId, turn) { vscode.postMessage({ type: 'shell.openDiff', path: filePath, sessionId, turn }); },
+    openSidebarTab(target) { vscode.postMessage({ type: 'shell.openSidebarTab', target }); },
     acceptChange(filePath) { vscode.postMessage({ type: 'shell.acceptChange', path: filePath }); },
     rejectChange(filePath) { vscode.postMessage({ type: 'shell.rejectChange', path: filePath }); },
     acceptAllChanges() { vscode.postMessage({ type: 'shell.acceptAllChanges' }); },
     rejectAllChanges() { vscode.postMessage({ type: 'shell.rejectAllChanges' }); },
     openFullWeb() { vscode.postMessage({ type: 'shell.openFullWeb' }); },
   };
+
+  const visualCspNonce = ${cspNonceLiteral};
+  function decodeHtmlAttr(str) {
+    return str.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&');
+  }
+  function encodeHtmlAttr(str) {
+    return str.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  }
+  function stampScriptNonce(html, nonce) {
+    const out = [];
+    let pos = 0;
+    const re = /<script(?=[\\s>/])[^>]*>/gi;
+    while (pos < html.length) {
+      re.lastIndex = pos;
+      const m = re.exec(html);
+      if (!m) { out.push(html.slice(pos)); break; }
+      const tagStart = m.index;
+      const tag = m[0];
+      const tagEnd = tagStart + tag.length;
+      out.push(html.slice(pos, tagStart));
+      const stamped = /\\bnonce\\s*=/i.test(tag) ? tag : ('<script nonce="' + nonce + '"' + tag.slice(7));
+      out.push(stamped);
+      if (tag.endsWith('/>')) { pos = tagEnd; continue; }
+      const closeIdx = html.toLowerCase().indexOf('</script', tagEnd);
+      if (closeIdx === -1) { out.push(html.slice(tagEnd)); break; }
+      out.push(html.slice(tagEnd, closeIdx));
+      pos = closeIdx;
+    }
+    return out.join('');
+  }
+  function stampVisualSrcdoc(frame, value) {
+    if (!visualCspNonce || typeof value !== 'string' || value.length < 64) return value;
+    if (!value.includes('dsh-genui:visual')) return value;
+    const sandboxAttr = frame && frame.getAttribute ? String(frame.getAttribute('sandbox') || '').trim().toLowerCase() : '';
+    if (sandboxAttr !== 'allow-scripts') return value;
+    const innerMatch = /srcdoc="([^"]*)"/i.exec(value);
+    if (!innerMatch) return stampScriptNonce(value, visualCspNonce);
+    const placeholder = '__DSH_INNER_SRCDOC_PLACEHOLDER__';
+    const outerMasked = value.slice(0, innerMatch.index) + placeholder + value.slice(innerMatch.index + innerMatch[0].length);
+    const stampedOuter = stampScriptNonce(outerMasked, visualCspNonce);
+    const stampedInner = stampScriptNonce(decodeHtmlAttr(innerMatch[1]), visualCspNonce);
+    return stampedOuter.replace(placeholder, () => 'srcdoc="' + encodeHtmlAttr(stampedInner) + '"');
+  }
+  if (visualCspNonce && typeof Element !== 'undefined' && typeof HTMLIFrameElement !== 'undefined') {
+    const origSetAttr = Element.prototype.setAttribute;
+    Element.prototype.setAttribute = function(name, value) {
+      if (
+        this.tagName === 'IFRAME'
+        && typeof name === 'string'
+        && name.toLowerCase() === 'srcdoc'
+        && this instanceof HTMLIFrameElement
+      ) {
+        return origSetAttr.call(this, name, stampVisualSrcdoc(this, value));
+      }
+      return origSetAttr.call(this, name, value);
+    };
+    const srcdocDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'srcdoc');
+    if (srcdocDesc && srcdocDesc.set) {
+      Object.defineProperty(HTMLIFrameElement.prototype, 'srcdoc', {
+        configurable: true,
+        enumerable: srcdocDesc.enumerable,
+        get: srcdocDesc.get,
+        set(value) {
+          return srcdocDesc.set.call(this, stampVisualSrcdoc(this, value));
+        },
+      });
+    }
+  }
 
   vscode.postMessage({ type: 'shell.ready' });
 })();`
@@ -401,6 +602,7 @@ export function buildConnectedWebviewHtml(params: {
   readonly inlineHeadScripts?: readonly string[]
   readonly workspaceRoot?: string
   readonly lastSessionId?: string
+  readonly tabTarget?: SidebarTabTarget
 }): string {
   const csp = [
     `default-src 'none'`,
@@ -444,7 +646,8 @@ export function buildConnectedWebviewHtml(params: {
   <meta http-equiv="Content-Security-Policy" content="${csp}" />
   <title>DSH Inside</title>
   ${styleLinks}
-  <script nonce="${params.nonce}">${buildBootstrapShimScript(params.workspaceRoot, params.lastSessionId)}</script>
+  <style id="dsh-vscode-webview-reset">html,body,#root{margin:0!important;padding:0!important;height:100%!important;width:100%!important;box-sizing:border-box!important;}</style>
+  <script nonce="${params.nonce}">${buildBootstrapShimScript(params.workspaceRoot, params.lastSessionId, params.tabTarget, params.nonce)}</script>
   ${preservedInline}
   ${bootstrapScripts}
   <script nonce="${params.nonce}">

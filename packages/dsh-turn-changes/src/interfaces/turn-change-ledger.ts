@@ -27,6 +27,7 @@ export interface ITurnChangeLedger {
     rollbackSnapshot: StoredRollbackSnapshot,
   ): Promise<void>
   applyUndoRollbackState(sessionId: string, rollbackId?: string): Promise<readonly number[]>
+  inheritFromParent(childSessionId: string, parentSessionId: string, upToTurn?: number): Promise<number>
   recordTurnMetadata(sessionId: string, turn: number, rootDir: string, meta: TurnMetadataPatch): void
   recordSignal(signal: BridgeChangeSignal, rootDir?: string): void
   captureTurnStart(sessionId: string, turn: number, rootDir: string, files: readonly ITurnBaselineFile[]): Promise<void>

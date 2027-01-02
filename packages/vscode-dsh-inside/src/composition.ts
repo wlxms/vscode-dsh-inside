@@ -28,6 +28,7 @@ import { LoopbackHostProbe } from './transport/probes/loopback-host-probe.js'
 import { LocalDshResolver } from './transport/resolvers/local-dsh-resolver.js'
 import { ReviewStatusController } from './views/review-bar/review-status-controller.js'
 import { SidebarProvider } from './views/sidebar/sidebar-provider.js'
+import { TabPanelManager } from './views/tabs/tab-panel-manager.js'
 
 const LAST_SESSION_STATE_KEY = 'dshVscodeInside.lastSessionId'
 
@@ -164,6 +165,14 @@ export function composeExtension(context: vscode.ExtensionContext): void {
     await vscode.commands.executeCommand('vscode.diff', buildDiffUri('before', req.path), vscode.Uri.file(absolutePath), `DSH Diff: ${req.path}`)
   }
 
+  const tabPanels = new TabPanelManager(
+    carrier,
+    bundleStore,
+    workspaceRoot,
+    context.globalStorageUri,
+    openChangeDiff,
+  )
+
   const sidebar = new SidebarProvider(
     carrier,
     bundleStore,
@@ -177,6 +186,7 @@ export function composeExtension(context: vscode.ExtensionContext): void {
     (sessionId) => {
       void context.workspaceState.update(LAST_SESSION_STATE_KEY, sessionId)
     },
+    (target) => tabPanels.open(target),
   )
   const reviewStatus = new ReviewStatusController(
     changesClient,
@@ -202,6 +212,7 @@ export function composeExtension(context: vscode.ExtensionContext): void {
     hostResolver,
     carrier,
     changesClient,
+    tabPanels,
     sidebar,
     reviewStatus,
     vscode.window.registerWebviewViewProvider('dshVscodeInside.sidebar', sidebar, {

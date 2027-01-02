@@ -66,6 +66,8 @@ export type SessionIndexDocumentV1 = {
   readonly sessionId: string
   readonly rootDir: string
   readonly updatedAt: number
+  readonly parentSessionId?: string
+  readonly inheritedUpToTurn?: number
   readonly baselines: readonly StoredBaselineRecord[]
   readonly entries: readonly ChangeEntryRecord[]
   readonly turns: readonly StoredTurnStateRecord[]

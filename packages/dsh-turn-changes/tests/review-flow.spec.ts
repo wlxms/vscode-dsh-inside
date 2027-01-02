@@ -254,4 +254,28 @@ describe('Antigravity/Copilot-style Accept/Reject review flow (A11)', () => {
     expect(ledger.all().map(e => e.path)).toEqual(['mine.ts'])
     expect(ledger.turns()[0]?.changes.map(c => c.path)).toEqual(['mine.ts'])
   })
+
+  it('keeps deliverable signals separate from workspace change diffs', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'dsh-turn-changes-deliv-'))
+    const blobDir = await mkdtemp(path.join(tmpdir(), 'dsh-turn-changes-deliv-blobs-'))
+    tempDirs.push(root, blobDir)
+
+    const existingDoc = path.join(root, 'guide.md')
+    await writeFile(existingDoc, 'doc', 'utf8')
+
+    const snapshotter = new FsWorkspaceSnapshotter()
+    const blobStore = new DiskContentBlobStore(blobDir)
+    const ledger = new TurnChangeLedger(snapshotter, blobStore)
+
+    ledger.recordSignal({
+      kind: 'deliverable',
+      sessionId: 's-deliv',
+      turn: 1,
+      paths: ['guide.md'],
+    }, root)
+    await ledger.finalizeTurn('s-deliv', 1, root, await snapshotter.snapshot(root), { touchedOnly: true })
+
+    expect(ledger.all()).toEqual([])
+    expect(ledger.turns()[0]?.changes).toEqual([])
+  })
 })
